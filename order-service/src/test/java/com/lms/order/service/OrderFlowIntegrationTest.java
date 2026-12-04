@@ -53,6 +53,9 @@ public class OrderFlowIntegrationTest {
     @MockBean
     private CourseServiceFeignClient courseClient; // Mock FeignClient gọi sang Course Service
 
+    @MockBean
+    private org.springframework.amqp.rabbit.core.RabbitTemplate rabbitTemplate; // Mock RabbitTemplate để test không phụ thuộc RabbitMQ broker
+
     @Test
     void testFullOrderFlow_FromPendingToPaid_Success() {
         // --- 1. PREPARE DATA & MOCK ---
