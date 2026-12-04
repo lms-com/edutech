@@ -4,6 +4,9 @@ import com.lms.media.dto.request.GetUploadUrlRequest;
 import com.lms.media.dto.response.GetUploadUrlResponse;
 import com.lms.media.model.MediaFile;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+
 import java.util.List;
 
 public interface MediaService {
@@ -26,6 +29,8 @@ public interface MediaService {
 
     String getVideoManifest (String learnerId, String mediaId);
 
+    String getVariantPlaylist (String learnerId, String mediaId, String variantName, String sessionId);
+
     byte[] getEncryptionKey (String learnerId, String mediaId, String sessionId);
 
 
@@ -40,4 +45,6 @@ public interface MediaService {
      */
 
     List<MediaFile> getAllMediaFiles();
+
+    Page<MediaFile> getAllMediaFiles(Pageable pageable);
 }

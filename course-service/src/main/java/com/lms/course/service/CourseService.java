@@ -16,6 +16,14 @@ public interface CourseService {
     CourseDetailResponse getCourseById(String courseId);
 
     Page<CourseResponse> getAllCourses(Pageable pageable);
+
+    Page<CourseResponse> getAllCourses(
+            Pageable pageable,
+            String keyword,
+            String categoryId,
+            String level,
+            BigDecimal minPrice,
+            BigDecimal maxPrice);
     //lấy tất cả khóa học của 1 giảng viên
     Page<CourseResponse> getAllCoursesByInstructorId(String instructorId, Pageable pageable);
 

@@ -89,6 +89,28 @@ public class CourseServiceImpl implements CourseService {
 
     @Override
     @Transactional(readOnly = true)
+    public Page<CourseResponse> getAllCourses(
+            Pageable pageable,
+            String keyword,
+            String categoryId,
+            String level,
+            BigDecimal minPrice,
+            BigDecimal maxPrice) {
+        boolean hasFilter = (keyword != null && !keyword.isBlank())
+                || (categoryId != null && !categoryId.isBlank())
+                || (level != null && !level.isBlank())
+                || minPrice != null
+                || maxPrice != null;
+        if (!hasFilter) {
+            return getAllCourses(pageable);
+        }
+        var spec = com.lms.course.repository.CourseSpecification.buildFilter(
+                keyword, categoryId, level, minPrice, maxPrice);
+        return courseRepository.findAll(spec, pageable).map(this::mapToResponse);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     @Cacheable(value = CacheConfig.CACHE_COURSE_DETAIL, key = "#courseId")
     public CourseDetailResponse getCourseById(String courseId){
         Course course = courseRepository.findByIdWithCurriculum(courseId)

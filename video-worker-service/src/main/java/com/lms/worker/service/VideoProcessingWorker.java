@@ -39,6 +39,12 @@ public class VideoProcessingWorker {
     @Value("${minio.bucket-name}")
     private String bucketName;
 
+    @Value("${hls.segment-duration-seconds:4}")
+    private int hlsSegmentSeconds;
+
+    @Value("${hls.abr-enabled:true}")
+    private boolean abrEnabled;
+
     @RabbitListener(queues = RabbitMQConfig.VIDEO_PROCESSING_QUEUE)
     public void processVideo (VideoProcessMessage message) {
 
@@ -87,60 +93,84 @@ public class VideoProcessingWorker {
                             + keyFilePath.toAbsolutePath().toString();
             Files.writeString( keyInfoFilePath, infoContent);
 
-            Path outputM3u8Path = outputDirPath.resolve("index.m3u8");
+            int segSeconds = Math.max(2, hlsSegmentSeconds);
+            String manifestFileName = "index.m3u8";
+            boolean processed = false;
 
-            // Bước 1: Ưu tiên Stream Copy trực tiếp (-c:v copy -c:a copy)
-            // Giữ nguyên 100% chất lượng gốc, cực kỳ nhanh (2-5s cho file hàng trăm MB) và tiêu tốn cực ít RAM (<30MB)
-            log.info("⏳ [WORKER] Đang bẻ chunk HLS và mã hóa AES-128 bằng Stream Copy (-c:v copy -c:a copy)...");
-            ProcessBuilder processBuilder = new ProcessBuilder(
-                    "ffmpeg",
-                    "-y",
-                    "-i", inputFilePath.toString(),
-                    "-c:v", "copy",
-                    "-c:a", "copy",
-                    "-start_number", "0",
-                    "-hls_time", "10",
-                    "-hls_list_size", "0",
-                    "-hls_key_info_file", keyInfoFilePath.toString(),
-                    "-f", "hls",
-                    outputM3u8Path.toString()
-            );
-            processBuilder.redirectErrorStream(true);
-            processBuilder.inheritIO();
-            Process process = processBuilder.start();
-            int exitCode = process.waitFor();
+            // Bước 1: Nếu bật ABR -> sinh đa chất lượng (480p + 720p) tuần tự để giữ RAM ổn định
+            if (abrEnabled) {
+                log.info("⏳ [WORKER] Bẻ chunk HLS ABR (480p & 720p, {}s/đoạn) và mã hóa AES-128...", segSeconds);
+                int code480 = runAbrVariant(inputFilePath, outputDirPath, keyInfoFilePath, "480p", 480, "900k", "1000k", "1800k", "96k", segSeconds);
+                int code720 = (code480 == 0)
+                        ? runAbrVariant(inputFilePath, outputDirPath, keyInfoFilePath, "720p", 720, "2200k", "2500k", "4400k", "128k", segSeconds)
+                        : -1;
+                if (code480 == 0 && code720 == 0) {
+                    String masterContent = String.join("\n",
+                            "#EXTM3U",
+                            "#EXT-X-VERSION:3",
+                            "#EXT-X-STREAM-INF:BANDWIDTH=1050000,RESOLUTION=854x480",
+                            "480p.m3u8",
+                            "#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1280x720",
+                            "720p.m3u8",
+                            ""
+                    );
+                    Files.writeString(outputDirPath.resolve("master.m3u8"), masterContent);
+                    manifestFileName = "master.m3u8";
+                    processed = true;
+                } else {
+                    log.warn("⚠️ Transcode ABR thất bại (480p={}, 720p={}). Chuyển sang fallback 1 luồng ({}s/đoạn)...", code480, code720, segSeconds);
+                    clearDirectoryContents(outputDirPath.toFile());
+                }
+            }
 
-            // Bước 2: Nếu video gốc dùng codec không tương thích với MPEG-TS hoặc bitstream lỗi,
-            // Fallback sang encode lại có giới hạn tài nguyên nghiêm ngặt (-threads 2) để không vượt quá giới hạn RAM
-            if (exitCode != 0) {
-                log.warn("⚠️ Stream copy không thành công (exitCode: {}). Tiến hành encode lại có kiểm soát bộ nhớ (-threads 2)...", exitCode);
-                ProcessBuilder fallbackBuilder = new ProcessBuilder(
+            // Bước 2: Single-bitrate (khi tắt ABR hoặc ABR fallback) — ưu tiên Stream Copy siêu nhanh
+            if (!processed) {
+                Path outputM3u8Path = outputDirPath.resolve("index.m3u8");
+                log.info("⏳ [WORKER] Bẻ chunk HLS ({}s/đoạn) và mã hóa AES-128 bằng Stream Copy (-c:v copy -c:a copy)...", segSeconds);
+                int exitCode = runFfmpeg(
                         "ffmpeg",
                         "-y",
-                        "-threads", "2",
                         "-i", inputFilePath.toString(),
-                        "-c:v", "libx264",
-                        "-preset", "veryfast",
-                        "-crf", "23",
-                        "-threads", "2",
-                        "-c:a", "aac",
-                        "-b:a", "128k",
+                        "-c:v", "copy",
+                        "-c:a", "copy",
                         "-start_number", "0",
-                        "-hls_time", "10",
+                        "-hls_time", String.valueOf(segSeconds),
+                        "-hls_flags", "independent_segments",
                         "-hls_list_size", "0",
                         "-hls_key_info_file", keyInfoFilePath.toString(),
                         "-f", "hls",
                         outputM3u8Path.toString()
                 );
-                fallbackBuilder.redirectErrorStream(true);
-                fallbackBuilder.inheritIO();
-                Process fallbackProcess = fallbackBuilder.start();
-                exitCode = fallbackProcess.waitFor();
-            }
 
-            if (exitCode != 0) {
-                throw new AppException(VideoWorkerErrorCode.FAILED_PROCESSING_FILE,
-                        "Could not process file. Exit code: " + exitCode);
+                // Bước 3: Fallback sang encode libx264 giới hạn 2 thread nếu codec gốc không tương thích MPEG-TS
+                if (exitCode != 0) {
+                    log.warn("⚠️ Stream copy không thành công (exitCode: {}). Encode lại có kiểm soát bộ nhớ (-threads 2)...", exitCode);
+                    clearDirectoryContents(outputDirPath.toFile());
+                    exitCode = runFfmpeg(
+                            "ffmpeg",
+                            "-y",
+                            "-threads", "2",
+                            "-i", inputFilePath.toString(),
+                            "-c:v", "libx264",
+                            "-preset", "veryfast",
+                            "-crf", "23",
+                            "-threads", "2",
+                            "-c:a", "aac",
+                            "-b:a", "128k",
+                            "-start_number", "0",
+                            "-hls_time", String.valueOf(segSeconds),
+                            "-hls_flags", "independent_segments",
+                            "-hls_list_size", "0",
+                            "-hls_key_info_file", keyInfoFilePath.toString(),
+                            "-f", "hls",
+                            outputM3u8Path.toString()
+                    );
+                }
+
+                if (exitCode != 0) {
+                    throw new AppException(VideoWorkerErrorCode.FAILED_PROCESSING_FILE,
+                            "Could not process file. Exit code: " + exitCode);
+                }
             }
 
             // upload may cai HLS nguoc len Minio lai
@@ -162,7 +192,7 @@ public class VideoProcessingWorker {
             // Cap nhat DB
             mediaFile.setStatus(MediaStatus.COMPLETED);
             mediaFile.setEncryptionKey(base64Key);
-            mediaFile.setHlsManifestUrl(minioHlsBasePath + "index.m3u8");
+            mediaFile.setHlsManifestUrl(minioHlsBasePath + manifestFileName);
             mediaFileRepository.save(mediaFile);
 
             log.info("✅ [WORKER] Completed! HLS Link: {}", mediaFile.getHlsManifestUrl());
@@ -199,6 +229,66 @@ public class VideoProcessingWorker {
     }
 
 
+
+    private int runAbrVariant(
+            Path inputFilePath,
+            Path outputDirPath,
+            Path keyInfoFilePath,
+            String label,
+            int targetHeight,
+            String videoBitrate,
+            String maxRate,
+            String bufSize,
+            String audioBitrate,
+            int segSeconds
+    ) throws Exception {
+        Path playlistPath = outputDirPath.resolve(label + ".m3u8");
+        Path segmentPattern = outputDirPath.resolve(label + "_%04d.ts");
+        return runFfmpeg(
+                "ffmpeg",
+                "-y",
+                "-threads", "2",
+                "-i", inputFilePath.toString(),
+                "-vf", "scale=-2:" + targetHeight,
+                "-c:v", "libx264",
+                "-preset", "veryfast",
+                "-profile:v", "main",
+                "-b:v", videoBitrate,
+                "-maxrate", maxRate,
+                "-bufsize", bufSize,
+                "-sc_threshold", "0",
+                "-g", "48",
+                "-keyint_min", "48",
+                "-threads", "2",
+                "-c:a", "aac",
+                "-b:a", audioBitrate,
+                "-start_number", "0",
+                "-hls_time", String.valueOf(segSeconds),
+                "-hls_flags", "independent_segments",
+                "-hls_list_size", "0",
+                "-hls_segment_filename", segmentPattern.toString(),
+                "-hls_key_info_file", keyInfoFilePath.toString(),
+                "-f", "hls",
+                playlistPath.toString()
+        );
+    }
+
+    private int runFfmpeg(String... command) throws Exception {
+        ProcessBuilder pb = new ProcessBuilder(command);
+        pb.redirectErrorStream(true);
+        pb.inheritIO();
+        Process process = pb.start();
+        return process.waitFor();
+    }
+
+    private void clearDirectoryContents(File dir) {
+        File[] children = dir.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                deleteDirectory(child);
+            }
+        }
+    }
 
     private void deleteDirectory (File directoryToBeDeleted) {
         File[] allContents = directoryToBeDeleted.listFiles();

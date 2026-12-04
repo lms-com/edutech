@@ -70,8 +70,13 @@ public class CourseController {
             description = "Tìm kiếm, lọc và phân trang khóa học (Public)")
     @GetMapping
     public ApiResponse<Page<CourseResponse>> getAllCourses(
-            @PageableDefault(page = 0, size = 10, sort = "id", direction = Sort.Direction.DESC)Pageable pageable){
-        Page<CourseResponse> response = courseService.getAllCourses(pageable);
+            @PageableDefault(page = 0, size = 10, sort = "id", direction = Sort.Direction.DESC) Pageable pageable,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String categoryId,
+            @RequestParam(required = false) String level,
+            @RequestParam(required = false) java.math.BigDecimal minPrice,
+            @RequestParam(required = false) java.math.BigDecimal maxPrice){
+        Page<CourseResponse> response = courseService.getAllCourses(pageable, keyword, categoryId, level, minPrice, maxPrice);
         return ApiResponse.success(response);
 
     }

@@ -47,6 +47,15 @@ public class MediaServiceImpl implements MediaService {
     @Value("${minio.bucket-name}")
     private String bucketName;
 
+    @Value("${media.public-gateway-url:http://localhost:8080}")
+    private String publicGatewayUrl = "http://localhost:8080";
+
+    @Value("${media.cdn-base-url:}")
+    private String cdnBaseUrl = "";
+
+    private static final java.util.regex.Pattern SAFE_VARIANT_PATTERN =
+            java.util.regex.Pattern.compile("^[a-zA-Z0-9_-]+\\.m3u8$");
+
     /**
      * Cac Service cho Instructor
      */
@@ -164,41 +173,77 @@ public class MediaServiceImpl implements MediaService {
             throw new AppException(MediaErrorCode.UNACCEPTABLE, "user " + learnerId + "has not been enrolled Course containing media file " + mediaFile.getOriginalFileName());
         }
 
-        // Neu hop le -> Tao SessionId
+        // Neu hop le -> Tao SessionId (TTL 10 phút khớp hạn Presigned URL, hỗ trợ chuyển đổi chất lượng ABR)
         String sessionId = UUID.randomUUID().toString();
-        // Luu SessionId vao Redis kem deviceFingerPrint cua user voi TTL = 1 phut
         String redisKey = "media_session:" + sessionId;
-        redisTemplate.opsForValue().set(redisKey, learnerId, 1, TimeUnit.MINUTES);
+        redisTemplate.opsForValue().set(redisKey, learnerId, 10, TimeUnit.MINUTES);
 
-        // Lay file goc tu minio
-        String manifestPath = mediaFile.getHlsManifestUrl();        // hls/{uuid}/index.m3u8
-        String folderPath = manifestPath.substring(0, manifestPath.lastIndexOf('/') + 1);    // lay phan dia chi folder hls/{uuid}/
+        // Lay file goc tu minio (có thể là master.m3u8 ABR hoặc index.m3u8 1 chất lượng cũ)
+        String manifestPath = mediaFile.getHlsManifestUrl();
+        String folderPath = manifestPath.substring(0, manifestPath.lastIndexOf('/') + 1);
+        return rewritePlaylistFromMinio(manifestPath, folderPath, mediaId, sessionId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public String getVariantPlaylist(String learnerId, String mediaId, String variantName, String sessionId) {
+        if (variantName == null || !SAFE_VARIANT_PATTERN.matcher(variantName).matches()) {
+            throw new AppException(MediaErrorCode.UNACCEPTABLE, "Tên playlist chất lượng không hợp lệ.");
+        }
+        String redisKey = "media_session:" + sessionId;
+        String sessionOwner = redisTemplate.opsForValue().get(redisKey);
+        if (sessionOwner == null || !sessionOwner.equals(learnerId)) {
+            throw new AppException(MediaErrorCode.UNAUTHORIZED, "Phiên phát video không hợp lệ hoặc đã hết hạn.");
+        }
+
+        MediaFile mediaFile = mediaFileRepository.findById(mediaId)
+                .orElseThrow(() -> new AppException(MediaErrorCode.FILE_NOT_FOUND, "media file " + mediaId + " not found."));
+        if (mediaFile.getStatus() != MediaStatus.COMPLETED) {
+            throw new AppException(MediaErrorCode.FILE_NOT_AVAILABLE, "media file " + mediaFile.getStoredFileName() + " has not been completed.");
+        }
+
+        String manifestPath = mediaFile.getHlsManifestUrl();
+        String folderPath = manifestPath.substring(0, manifestPath.lastIndexOf('/') + 1);
+        return rewritePlaylistFromMinio(folderPath + variantName, folderPath, mediaId, sessionId);
+    }
+
+    private String rewritePlaylistFromMinio(String objectPath, String folderPath, String mediaId, String sessionId) {
+        String gatewayBase = (publicGatewayUrl == null || publicGatewayUrl.isBlank()
+                ? "http://localhost:8080"
+                : publicGatewayUrl).replaceAll("/+$", "");
+        String normalizedCdn = (cdnBaseUrl == null) ? "" : cdnBaseUrl.trim().replaceAll("/+$", "");
+
         try {
-            // Lay va thay noi dung file manifest
-            var indexFile = minioService.getFile(manifestPath);
-
-            // Chinh sua noi dung file
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(indexFile))){
+            var playlistStream = minioService.getFile(objectPath);
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(playlistStream))) {
                 return reader.lines().map(line -> {
-                    // Thay url xin key trong file index.m3u8
-                    if (line.startsWith("#EXT-X-KEY")) {
-                        String keyUrl = "http://localhost:8080/media-service/api/v1/media/secure/key/" + mediaId + "?session=" + sessionId;
+                    String trimmed = line.trim();
+                    // Thay url xin key giải mã AES-128
+                    if (trimmed.startsWith("#EXT-X-KEY")) {
+                        String keyUrl = gatewayBase + "/media-service/api/v1/media/secure/key/" + mediaId + "?session=" + sessionId;
                         return line.replaceAll("URI=\".*?\"", "URI=\"" + keyUrl + "\"");
                     }
 
-                    // Thay ten file .ts thanh uri den chinh no
-                    if (line.endsWith(".ts")) {
-                        String tsObjectName = folderPath + line;  // hls/{uuid}/{tenfile.ts}
+                    // Nếu là Master Playlist ABR -> rewrite link tới playlist con (480p.m3u8, 720p.m3u8)
+                    if (!trimmed.startsWith("#") && trimmed.endsWith(".m3u8")) {
+                        return gatewayBase + "/media-service/api/v1/media/" + mediaId + "/playlist/" + trimmed + "?session=" + sessionId;
+                    }
+
+                    // Nếu là segment .ts -> ưu tiên CDN (đã mã hóa AES-128 nên cache công khai an toàn), fallback Presigned MinIO
+                    if (!trimmed.startsWith("#") && trimmed.endsWith(".ts")) {
+                        String tsObjectName = folderPath + trimmed;
+                        if (!normalizedCdn.isEmpty()) {
+                            return normalizedCdn + "/" + tsObjectName;
+                        }
                         return minioService.generatePresignedGetUrl(tsObjectName, 10, TimeUnit.MINUTES);
                     }
 
-                    // Cac dong khac
                     return line;
                 }).collect(Collectors.joining("\n"));
             }
-        }catch (Exception e) {
-            log.error("Lá»—i khi sinh Dynamic Manifest: ", e);
-            throw new RuntimeException("KhĂ´ng thá»ƒ táº¡o luá»“ng phĂ¡t Video");
+        } catch (Exception e) {
+            log.error("Lỗi khi sinh Dynamic Manifest cho {}: ", objectPath, e);
+            throw new RuntimeException("Không thể tạo luồng phát Video");
         }
     }
 
@@ -206,12 +251,12 @@ public class MediaServiceImpl implements MediaService {
     @Transactional(readOnly = true)
     @Override
     public byte[] getEncryptionKey(String learnerId, String mediaId, String sessionId) {
-        // Kiem tra sessionId
+        // Kiem tra sessionId (giữ sống hết TTL 10 phút để hỗ trợ chuyển chất lượng ABR giữa chừng)
         String redisKey = "media_session:" + sessionId;
         String userRequestingKey = redisTemplate.opsForValue().get(redisKey);
         // Neu session het han (= null) hoac nguoi khac mao danh (!= learnerId)
         if (userRequestingKey == null || !userRequestingKey.equals(learnerId)) {
-            log.warn("đŸ¨ Attack alert: Unauthorized key dectected or Session has expired! User: {}, Media: {}", learnerId, mediaId);
+            log.warn("Unauthorized key detected or Session expired! User: {}, Media: {}", learnerId, mediaId);
             throw new AppException(MediaErrorCode.UNAUTHORIZED, "Invalid or expired Session!");
         }
         // Hop le, lay mediaFile ra
@@ -221,9 +266,6 @@ public class MediaServiceImpl implements MediaService {
         if (base64Key == null || base64Key.isEmpty()) {
             throw new AppException(MediaErrorCode.LACK_OF_ENCRYPTION_KEY, "Media file " + mediaFile.getStoredFileName() + " has not been encrypted.");
         }
-
-        // Xoa luon Session trong Redis vi het gia tri su dung
-        redisTemplate.delete(redisKey);
 
         return Base64.getDecoder().decode(base64Key);
     }
@@ -241,7 +283,14 @@ public class MediaServiceImpl implements MediaService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<MediaFile> getAllMediaFiles() {
-        return mediaFileRepository.findAll();
+        return mediaFileRepository.findAll(org.springframework.data.domain.PageRequest.of(0, 100)).getContent();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public org.springframework.data.domain.Page<MediaFile> getAllMediaFiles(org.springframework.data.domain.Pageable pageable) {
+        return mediaFileRepository.findAll(pageable);
     }
 }

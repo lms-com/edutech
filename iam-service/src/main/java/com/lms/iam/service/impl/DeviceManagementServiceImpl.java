@@ -4,6 +4,9 @@ import com.lms.iam.dto.response.UserDeviceResponse;
 import com.lms.iam.service.DeviceManagementService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.stereotype.Service;
@@ -121,14 +124,13 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
     @Override
     public List<com.lms.iam.dto.response.AdminDeviceResponse> getAllActiveDevices(String search) {
         List<com.lms.iam.dto.response.AdminDeviceResponse> result = new java.util.ArrayList<>();
-        List<com.lms.iam.model.User> users;
+        List<com.lms.iam.model.User> users = userRepository.findAll(PageRequest.of(0, 200)).getContent();
         if (search != null && !search.trim().isEmpty()) {
-            users = userRepository.findAll().stream()
-                    .filter(u -> (u.getEmail() != null && u.getEmail().toLowerCase().contains(search.toLowerCase()))
-                            || (u.getFullName() != null && u.getFullName().toLowerCase().contains(search.toLowerCase())))
+            String q = search.trim().toLowerCase();
+            users = users.stream()
+                    .filter(u -> (u.getEmail() != null && u.getEmail().toLowerCase().contains(q))
+                            || (u.getFullName() != null && u.getFullName().toLowerCase().contains(q)))
                     .toList();
-        } else {
-            users = userRepository.findAll();
         }
 
         for (com.lms.iam.model.User user : users) {
@@ -187,20 +189,19 @@ public class DeviceManagementServiceImpl implements DeviceManagementService {
             return true;
         }
 
-        try {
-            Set<String> userDeviceKeys = redisTemplate.keys("user:*:device");
-            if (userDeviceKeys != null) {
-                for (String userKey : userDeviceKeys) {
-                    if (userKey.endsWith(":blacklist")) continue;
-                    Double score = redisTemplate.opsForZSet().score(userKey, fp);
-                    if (score != null) {
-                        redisTemplate.opsForValue().set("device:registered:" + fp, userKey, 365, TimeUnit.DAYS);
-                        return true;
-                    }
+        ScanOptions options = ScanOptions.scanOptions().match("user:*:device").count(100).build();
+        try (Cursor<String> cursor = redisTemplate.scan(options)) {
+            while (cursor.hasNext()) {
+                String userKey = cursor.next();
+                if (userKey.endsWith(":blacklist")) continue;
+                Double score = redisTemplate.opsForZSet().score(userKey, fp);
+                if (score != null) {
+                    redisTemplate.opsForValue().set("device:registered:" + fp, userKey, 365, TimeUnit.DAYS);
+                    return true;
                 }
             }
         } catch (Exception e) {
-            log.warn("Lỗi khi kiểm tra thiết bị qua Redis keys: {}", e.getMessage());
+            log.warn("Lỗi khi quét thiết bị qua Redis SCAN: {}", e.getMessage());
         }
         return false;
     }
