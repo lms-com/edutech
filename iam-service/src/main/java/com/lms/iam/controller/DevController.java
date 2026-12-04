@@ -14,6 +14,7 @@ import com.lms.iam.repository.UserRoleRepository;
 import com.lms.iam.service.RoleService;
 import com.lms.iam.service.UserService;
 import lombok.*;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @Profile("dev")
+@ConditionalOnProperty(name = "app.dev-endpoints.enabled", havingValue = "true", matchIfMissing = false)
 @RestController
 @RequestMapping("/dev")
 @RequiredArgsConstructor

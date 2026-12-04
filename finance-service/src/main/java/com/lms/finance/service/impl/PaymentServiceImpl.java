@@ -192,8 +192,15 @@ public class PaymentServiceImpl implements PaymentService {
             } else {
                 paidAt = Instant.now();
             }
+            String gatewayTxnId = params.get("vnp_BankTranNo");
+            if (gatewayTxnId == null || gatewayTxnId.isBlank()) {
+                gatewayTxnId = params.get("vnp_TransactionNo");
+            }
+            if (gatewayTxnId == null || gatewayTxnId.isBlank()) {
+                gatewayTxnId = payment.getPaymentRef();
+            }
             payment.addTransaction(PaymentTransaction.builder()
-                    .gatewayTransactionId(params.get("vnp_BankTranNo"))   // Ma giao dich dich thuc tu Ngan hang
+                    .gatewayTransactionId(gatewayTxnId)   // Ma giao dich dich thuc tu Ngan hang / VNPay
                     .gateway(payment.getPaymentMethod().name())
                     .gatewayStatus(params.get("vnp_ResponseCode"))
                     .gatewayResponse(jsonResponse)

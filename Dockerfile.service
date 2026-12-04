@@ -4,8 +4,8 @@
 # -------------------------------------------------------------
 FROM eclipse-temurin:21-jre-alpine
 
-# Cài đặt curl, tzdata và ffmpeg để hỗ trợ Docker Health Check, chuẩn múi giờ và xử lý video HLS
-RUN apk add --no-cache curl tzdata ffmpeg
+# Cài đặt curl và tzdata để hỗ trợ Docker Health Check và chuẩn múi giờ (không nhúng ffmpeg vào 10 service không xử lý video)
+RUN apk add --no-cache curl tzdata
 
 ENV TZ=Asia/HoChiMinh
 
@@ -18,7 +18,7 @@ ARG JAR_FILE
 COPY ${JAR_FILE} app.jar
 
 # Biến môi trường mặc định giới hạn bộ nhớ JVM để chạy an toàn trên VPS
-ENV JAVA_OPTS="-Xms128m -Xmx220m -Xss512k -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:MaxMetaspaceSize=110m -XX:+ExitOnOutOfMemoryError -Duser.timezone=Asia/HoChiMinh"
+ENV JAVA_OPTS="-Xms32m -Xmx200m -Xss256k -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20 -XX:GCTimeRatio=4 -XX:MaxMetaspaceSize=110m -XX:+ExitOnOutOfMemoryError -Duser.timezone=Asia/HoChiMinh"
 ENV SPRING_PROFILES_ACTIVE="prod"
 
 # Chạy ứng dụng dưới user non-root để tăng cường bảo mật

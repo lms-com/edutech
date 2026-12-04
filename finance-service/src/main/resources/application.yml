@@ -5,9 +5,9 @@ spring:
     active: dev
   cloud:
     config:
-      uri: http://localhost:8888
-      fail-fast: true
+      uri: ${CONFIG_SERVER_URL:http://localhost:8888}
+      fail-fast: ${CONFIG_FAIL_FAST:false}
       retry:
         max-attempts: 5
   config:
-    import: "optional:configserver:http://localhost:8888"
+    import: "optional:configserver:${CONFIG_SERVER_URL:http://localhost:8888}"

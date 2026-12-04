@@ -4,7 +4,6 @@ import com.lms.finance.dto.request.PayoutFilterRequest;
 import com.lms.finance.entity.PayoutRequest;
 import com.lms.finance.enums.PayoutStatus;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -12,7 +11,6 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 
-@Component
 public final class PayoutRequestSpecification {
 
     private PayoutRequestSpecification() {

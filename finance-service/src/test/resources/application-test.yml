@@ -1,14 +1,28 @@
 # Cấu hình các biến cho VNPAY dùng trong lúc test
 vnpay:
+  tmn-code: 2L11EZ3R
   hash-secret: GLRQMIUPFAFOCVECZWVQYCBORJRXOKWE # Chuỗi secret giả lập để test mã hóa
+  pay-url: https://sandbox.vnpayment.vn/paymentv2/vpcpay.html
+  api-url: ""
+  return-url: http://localhost:8080/finance-service/api/v1/payments/vnpay-callback
+  ipn-url: http://localhost:8080/finance-service/api/v1/payments/vnpay-ipn
+  frontend-return-url: http://localhost
 
 # Tắt kết nối tới DB thật, dùng DB trong bộ nhớ (H2) hoặc tắt hoàn toàn nếu chỉ Mock
 spring:
+  cloud:
+    config:
+      enabled: false
+      fail-fast: false
+      import-check:
+        enabled: false
   datasource:
     url: jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1;MODE=MySQL
     driver-class-name: org.h2.Driver
     username: sa
     password:
+  flyway:
+    enabled: false
   jpa:
     database-platform: org.hibernate.dialect.H2Dialect
     hibernate:
@@ -20,7 +34,23 @@ spring:
   rabbitmq:
     listener:
       simple:
-        default-requeue-rejected: false
+        auto-startup: false
+
+eureka:
+  client:
+    enabled: false
+
+application:
+  timezone: Asia/Ho_Chi_Minh
+  cron:
+    balance-settlement: "0 * * * * ?"
+  finance:
+    refund-deadline: 3
+    minimum-payout-amount: 500000
+    default-currency: "VND"
+  security:
+    internal-key: test-internal-key
+
 logging:
   level:
     org.hibernate.SQL: DEBUG

@@ -4,9 +4,9 @@ server:
 
 spring:
   datasource:
-    url: jdbc:mysql://localhost:3306/finance_db?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=UTF-8
-    username: root
-    password: 1234
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/finance_db?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=UTF-8
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:1234}
     driver-class-name: com.mysql.cj.jdbc.Driver
   flyway:
     enabled: true
@@ -17,7 +17,7 @@ spring:
   jpa:
     hibernate:
       ddl-auto: none
-    show-sql: true
+    show-sql: ${JPA_SHOW_SQL:false}
     properties:
       hibernate:
         format_sql: true
@@ -50,7 +50,7 @@ resilience4j:  # Thêm cái này để bắt cac lỗi trong gọi internal api 
 eureka:
   client:
     service-url:
-      defaultZone: http://localhost:8761/eureka/
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
   instance:
     prefer-ip-address: true
 
@@ -58,7 +58,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: "*"
+        include: ${ACTUATOR_EXPOSURE:health,info}
 
 application:
   timezone: Asia/Ho_Chi_Minh
@@ -69,17 +69,17 @@ application:
     minimum-payout-amount: 500000
     default-currency: "VND"
   security:
-    internal-key: RI8w5frC3fEGD+Cmr9g1FZta3bLmEkHGQULvCya83Uo=
+    internal-key: ${INTERNAL_KEY:RI8w5frC3fEGD+Cmr9g1FZta3bLmEkHGQULvCya83Uo=}
 
 springdoc:
   api-docs:
     path: /v3/api-docs
 
 vnpay:
-  tmn-code: 2L11EZ3R
-  hash-secret: GLRQMIUPFAFOCVECZWVQYCBORJRXOKWE
-  pay-url: https://sandbox.vnpayment.vn/paymentv2/vpcpay.html
-  api-url: ""
-  return-url: http://localhost:8080/finance-service/api/v1/payments/vnpay-callback
-  ipn-url: https://acoelous-mark-uncarburetted.ngrok-free.dev
+  tmn-code: ${VNPAY_TMN_CODE:2L11EZ3R}
+  hash-secret: ${VNPAY_HASH_SECRET:GLRQMIUPFAFOCVECZWVQYCBORJRXOKWE}
+  pay-url: ${VNPAY_PAY_URL:https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
+  api-url: ${VNPAY_API_URL:}
+  return-url: ${VNPAY_RETURN_URL:http://localhost:8080/finance-service/api/v1/payments/vnpay-callback}
+  ipn-url: ${VNPAY_IPN_URL:http://localhost:8080/finance-service/api/v1/payments/vnpay-ipn}
   frontend-return-url: ${FRONTEND_RETURN_URL:http://localhost}

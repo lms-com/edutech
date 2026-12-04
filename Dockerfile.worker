@@ -1,0 +1,23 @@
+# -------------------------------------------------------------
+# Dockerfile riêng cho video-worker-service (có FFmpeg để transcode HLS)
+# Base Image: Eclipse Temurin JRE 21 Alpine + FFmpeg
+# -------------------------------------------------------------
+FROM eclipse-temurin:21-jre-alpine
+
+RUN apk add --no-cache curl tzdata ffmpeg
+
+ENV TZ=Asia/Ho_ChiMinh
+
+WORKDIR /app
+
+ARG JAR_FILE
+
+COPY ${JAR_FILE} app.jar
+
+ENV JAVA_OPTS="-Xms32m -Xmx160m -Xss256k -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20 -XX:GCTimeRatio=4 -XX:MaxMetaspaceSize=100m -XX:+ExitOnOutOfMemoryError -Duser.timezone=Asia/Ho_ChiMinh"
+ENV SPRING_PROFILES_ACTIVE="prod"
+
+RUN addgroup -S lmsgroup && adduser -S lmsuser -G lmsgroup
+USER lmsuser:lmsgroup
+
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]

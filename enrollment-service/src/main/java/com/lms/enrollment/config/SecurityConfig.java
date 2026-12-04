@@ -33,7 +33,8 @@ public class SecurityConfig {
                         // Secure internal microservice endpoints
                         .requestMatchers("/api/internal/**").hasAuthority("INTERNAL")
                         // Actuator, Swagger UI and Docs
-                        .requestMatchers("/actuator/**", "/swagger-ui/**", "/v3/api-docs/**", "/swagger-resources/**").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/swagger-ui/**", "/v3/api-docs/**", "/swagger-resources/**").permitAll()
+                        .requestMatchers("/actuator/**").hasAuthority("ADMIN")
                         // Require authentication for all standard requests
                         .anyRequest().authenticated()
                 )
